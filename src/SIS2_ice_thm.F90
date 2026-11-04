@@ -4,9 +4,13 @@ module SIS2_ice_thm
 ! This file is part of SIS2. See LICENSE.md for the license.
 
 use ice_thm_mod,         only : get_thermo_coefs
+use MOM_diag_mediator, only : time_type
 use MOM_EOS,             only : EOS_type, EOS_init
 use MOM_error_handler,   only : SIS_error=>MOM_error, FATAL, WARNING, SIS_mesg=>MOM_mesg
 use MOM_file_parser,     only : get_param, log_param, read_param, log_version, param_file_type
+use MOM_interpolate,     only : init_external_field, time_interp_external, time_interp_external_init
+use MOM_interpolate,     only : external_field
+use MOM_io,            only : slasher
 use MOM_obsolete_params, only : obsolete_logical, obsolete_real
 use MOM_unit_scaling,    only : unit_scale_type
 
@@ -58,6 +62,8 @@ end type ice_thermo_type
 type, public :: SIS2_ice_thm_CS ; private
   ! properties of ice, snow, and seawater (NCAR CSM values)
   real :: KS   !< Thermal conductivity of snow, often 0.31 [Q R Z2 T-1 C-1 ~> W m-1 degC-1]
+  logical :: KS_time_var
+  type(external_field) :: sbc_ks 
   real :: KI   !< Thermal conductivity of ice, often 2.03 [Q R Z2 T-1 C-1 ~> W m-1 degC-1]
 
 !  real :: temp_ice_freeze !< The freezing temperature of the top ice layer [C ~> degC].
@@ -108,15 +114,36 @@ subroutine SIS2_ice_thm_init(US, param_file, CS)
   ! This include declares and sets the variable "version".
 # include "version_variable.h"
   character(len=40)  :: mdl = "SIS2_ice_thm (updates)" ! This module's name.
+  character(len=200) :: inputdir   ! The directory where NetCDF input files
+  character(len=240) :: ks_filename ! A file from which chl_a concentrations are to be read.
+  character(len=128) :: ks_file ! Data containing chl_a concentrations. Used
+                                 ! when var_pen_sw is defined and reading from file.
+  character(len=32)  :: ks_varname ! Name of chl_a variable in chl_file.
+
 
   if (.not.associated(CS)) allocate(CS)
 
   call log_version(param_file, mdl, version, &
      "This sub-module does updates of the sea-ice due to thermodynamic changes.")
 
-  call get_param(param_file, mdl, "SNOW_CONDUCTIVITY", CS%Ks, &
-                 "The conductivity of heat in snow.", &
-                 units="W m-1 K-1", default=0.31, scale=US%W_m2_to_QRZ_T*US%m_to_Z*US%C_to_degC)
+  call get_param(param_file, mdl, "SNOW_CONDUCTIVITY_FROM_FILE", CS%KS_time_var, &
+                 "If true, read a file for the conductivity of heat in snow.", default=.false.)
+  if (.not.CS%KS_time_var) then
+    call get_param(param_file, mdl, "SNOW_CONDUCTIVITY", CS%Ks, &
+                   "The conductivity of heat in snow.", &
+                   units="W m-1 K-1", default=0.31, scale=US%W_m2_to_QRZ_T*US%m_to_Z*US%C_to_degC)
+  else 
+    call time_interp_external_init()
+
+    call get_param(param_file, mdl, "INPUTDIR", inputdir, default=".")
+    call get_param(param_file, mdl, "SNOW_CONDUCTIVITY_FILE", ks_file, &
+                   "A file with the conductivity of heat in snow.", default='snow_cond.nc')
+    ks_filename = trim(slasher(inputdir))//trim(ks_file)
+    call log_param(param_file, mdl, "INPUTDIR/KS_FILE", ks_filename)
+    call get_param(param_file, mdl, "SNOW_CONDUCTIVITY_VAR", ks_varname, &
+                   "Variable name in the file with the conductivity of heat in snow.", default='ks')
+    CS%sbc_ks = init_external_field(ks_filename, trim(ks_varname))
+  endif 
   call get_param(param_file, mdl, "ICE_CONDUCTIVITY", CS%Ki, &
                  "The conductivity of heat in ice.", &
                  units="W m-1 K-1", default=2.03, scale=US%W_m2_to_QRZ_T*US%m_to_Z*US%C_to_degC)
@@ -165,7 +192,7 @@ end subroutine SIS2_ice_thm_init
 !> ice_temp_SIS2 calculates the updated snow and ice enthalpy and new skin
 !!    temperature after due to surface forcing and vertical diffusion of heat.
 subroutine ice_temp_SIS2(m_pond, m_snow, m_ice, enthalpy, sice, SF_0, dSF_dT, sol, tfw, fb, &
-                         tsurf, dtt, NkIce, tmelt, bmelt, CS, US, ITV, check_conserve)
+                         tsurf, dtt, NkIce, tmelt, bmelt, CS, US, ITV, check_conserve, Time)
 
   real, intent(in   ) :: m_pond  !< pond mass per unit area [R Z ~> kg m-2]
   real, intent(in   ) :: m_snow  !< snow mass per unit area [R Z ~> kg m-2]
@@ -190,6 +217,7 @@ subroutine ice_temp_SIS2(m_pond, m_snow, m_ice, enthalpy, sice, SF_0, dSF_dT, so
   type(unit_scale_type), intent(in) :: US  !< A structure with unit conversion factors
   type(ice_thermo_type), intent(in) :: ITV !< The ice thermodynamic parameter structure.
   logical, optional, intent(in) :: check_conserve !< If true, check for local heat conservation.
+  type(time_type), optional, intent(in) :: Time 
 
   ! Local variables for temperature calculation [see Winton (1999) section II.A.]
   ! note:  here equations are multiplied by hi to improve thin ice accuracy
@@ -248,6 +276,7 @@ subroutine ice_temp_SIS2(m_pond, m_snow, m_ice, enthalpy, sice, SF_0, dSF_dT, so
   real :: Cp_brine ! The heat capacity of liquid water in the brine pockets,
                    ! [Q C-1 ~> J kg-1 degC-1].
   real :: Lat_fus  ! The latent heat of fusion [Q ~> J kg-1].
+  real :: ks_interp 
   logical :: col_check ! If true, check for local heat conservation.
   integer :: k
 
@@ -273,6 +302,9 @@ subroutine ice_temp_SIS2(m_pond, m_snow, m_ice, enthalpy, sice, SF_0, dSF_dT, so
 
   ! Set some diffusive coupling coefficients between the various layers.
   kk = CS%Ki / hL_ice_eff     ! full ice layer conductivity
+  if (CS%Ks_time_var) then
+    call time_interp_external(CS%sbc_ks, Time, Ks_interp)
+  endif
   k10 = 2.0*(CS%Ks*CS%Ki) / (hL_ice_eff*CS%Ks + hsnow_eff*CS%Ki) ! coupling ice layer 1 to snow
   k0a = (CS%Ks*dSF_dT) / (0.5*dSF_dT*hsnow_eff + CS%Ks)      ! coupling snow to "air"
   k0skin = 2.0*CS%Ks / hsnow_eff

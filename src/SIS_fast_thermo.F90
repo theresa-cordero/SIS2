@@ -561,7 +561,7 @@ end subroutine infill_array
 !!   profile, subject to the constraint that ice and snow temperatures are never
 !!   above freezing.  Melting and freezing occur elsewhere.
 subroutine do_update_ice_model_fast(Atmos_boundary, IST, sOSS, Rad, FIA, &
-                                    Time_step, CS, G, US, IG )
+                                    Time_step, CS, G, US, IG, Time)
 
   type(atmos_ice_boundary_type), intent(in) :: Atmos_boundary !< A type containing atmospheric boundary
                                                         !! forcing fields that are used to drive the ice
@@ -576,6 +576,7 @@ subroutine do_update_ice_model_fast(Atmos_boundary, IST, sOSS, Rad, FIA, &
   type(SIS_hor_grid_type),   intent(inout) :: G         !< The horizontal grid type
   type(unit_scale_type),     intent(in)    :: US        !< A structure with unit conversion factors
   type(ice_grid_type),       intent(in)    :: IG        !< The ice vertical grid type
+  type(time_type),           intent(in)    :: Time 
 
 
   real, dimension(G%isd:G%ied,G%jsd:G%jed,0:IG%CatIce) :: &
@@ -762,7 +763,8 @@ subroutine do_update_ice_model_fast(Atmos_boundary, IST, sOSS, Rad, FIA, &
                          enth_col, S_col, hf_0, dhf_dt, SW_abs_col, &
                          sOSS%T_fr_ocn(i,j), sOSS%bheat(i,j), Tskin, &
                          dt_fast, NkIce, FIA%tmelt(i,j,k), FIA%bmelt(i,j,k), &
-                         CS%ice_thm_CSp, US, IST%ITV, CS%column_check)
+                         CS%ice_thm_CSp, US, IST%ITV, CS%column_check, &
+                         Time=Time)
       IST%enth_snow(i,j,k,1) = enth_col(0)
       do m=1,NkIce ; IST%enth_ice(i,j,k,m) = enth_col(m) ; enddo
 
@@ -841,7 +843,7 @@ end subroutine accumulate_deposition_fluxes
 !!   above freezing, using fluxes that have been determined during previous calls
 !!   to do_update_ice_model_fast and stored in the fast_ice_avg_type.
 subroutine redo_update_ice_model_fast(IST, sOSS, Rad, FIA, TSF, optics_CSp, &
-                                      Time_step, CS, G, US, IG )
+                                      Time_step, CS, G, US, IG, Time)
   type(ice_state_type),      intent(inout) :: IST        !< A type describing the state of the sea ice
   type(simple_OSS_type),     intent(in)    :: sOSS       !< A type describing the ocean surface state
   type(ice_rad_type),        intent(inout) :: Rad        !< A type containing fields related to
@@ -857,6 +859,7 @@ subroutine redo_update_ice_model_fast(IST, sOSS, Rad, FIA, TSF, optics_CSp, &
   type(SIS_hor_grid_type),   intent(inout) :: G          !< The horizontal grid type
   type(unit_scale_type),     intent(in)    :: US         !< A structure with unit conversion factors
   type(ice_grid_type),       intent(in)    :: IG         !< The ice vertical grid type
+  type(time_type),           intent(in)    :: Time 
 
   real, dimension(IG%NkIce)   :: &
     S_col         ! The thermodynamic salinity of a column of ice [S ~> gSalt kg-1].
@@ -1029,7 +1032,8 @@ subroutine redo_update_ice_model_fast(IST, sOSS, Rad, FIA, TSF, optics_CSp, &
           call ice_temp_SIS2(IST%mH_pond(i,j,k), IST%mH_snow(i,j,k), IST%mH_ice(i,j,k), &
                    enth_col, S_col, hf_0, dhf_dt, SW_abs_col, &
                    sOSS%T_fr_ocn(i,j), sOSS%bheat(i,j), Tskin, &
-                   0.5*dt_here, NkIce, tmelt_tmp, bmelt_tmp, CS%ice_thm_CSp, US, IST%ITV)
+                   0.5*dt_here, NkIce, tmelt_tmp, bmelt_tmp, CS%ice_thm_CSp, US, IST%ITV, &
+                   Time=Time)
 
 !         ! These are here to debug the iterations.
 !         Tskin_itt(itt) = Tskin
@@ -1143,7 +1147,7 @@ subroutine redo_update_ice_model_fast(IST, sOSS, Rad, FIA, TSF, optics_CSp, &
                          enth_col, S_col, hf_0, dhf_dt, SW_abs_col, &
                          sOSS%T_fr_ocn(i,j), sOSS%bheat(i,j), Tskin, &
                          dt_here, NkIce, FIA%tmelt(i,j,k), FIA%bmelt(i,j,k), &
-                         CS%ice_thm_CSp, US, IST%ITV, CS%column_check)
+                         CS%ice_thm_CSp, US, IST%ITV, CS%column_check, Time=Time)
       IST%enth_snow(i,j,k,1) = enth_col(0)
       do m=1,NkIce ; IST%enth_ice(i,j,k,m) = enth_col(m) ; enddo
 

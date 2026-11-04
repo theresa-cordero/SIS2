@@ -206,7 +206,7 @@ subroutine update_ice_slow_thermo(Ice)
 
   if (Ice%sCS%redo_fast_update) then
     call redo_update_ice_model_fast(sIST, Ice%sCS%sOSS, Ice%sCS%Rad, FIA, Ice%sCS%TSF, &
-              Ice%sCS%optics_CSp, Ice%sCS%Time_step_slow, Ice%sCS%fast_thermo_CSp, sG, US, sIG)
+              Ice%sCS%optics_CSp, Ice%sCS%Time_step_slow, Ice%sCS%fast_thermo_CSp, sG, US, sIG, Ice%Time)
 
     call find_excess_fluxes(FIA, Ice%sCS%TSF, Ice%sCS%XSF, sIST%part_size, sG, US, sIG)
   endif
@@ -1266,7 +1266,7 @@ subroutine update_ice_model_fast( Atmos_boundary, Ice )
 
   call do_update_ice_model_fast(Atmos_boundary, Ice%fCS%IST, Ice%fCS%sOSS, Ice%fCS%Rad, &
                                 Ice%fCS%FIA, dT_fast, Ice%fCS%fast_thermo_CSp, &
-                                Ice%fCS%G, Ice%fCS%US, Ice%fCS%IG )
+                                Ice%fCS%G, Ice%fCS%US, Ice%fCS%IG, Ice%fCS%Time )
 
   ! Advance the master sea-ice time.
   Ice%fCS%Time = Ice%fCS%Time + dT_fast
